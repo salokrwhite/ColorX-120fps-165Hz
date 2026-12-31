@@ -552,51 +552,14 @@ static int prepare_crypto_static(const Region *region) {
     return -1;
 }
 
-static int reference_scan_bounds(const Region *region,
-                                 const Region *metadata_region,
-                                 uintptr_t *out_start, uintptr_t *out_end) {
-    if (!region->readable || !region->writable || region->executable) {
-        return 0;
-    }
-    if (strstr(region->name, "stack") != NULL ||
-        strstr(region->name, "libgpuopt.so") != NULL) {
-        return 0;
-    }
-
-    uintptr_t start = region->start;
-    uintptr_t end = region->end;
-    if (region->start == metadata_region->start &&
-        region->end == metadata_region->end) {
-        start = metadata_scan_begin(region);
-        end = metadata_scan_end(region);
-    } else if (end - start > 0x20000000ULL) {
-        return 0;
-    }
-
-    start = (start + 7) & ~(uintptr_t) 7;
-    end &= ~(uintptr_t) 7;
-    if (end <= start) {
-        return 0;
-    }
-    *out_start = start;
-    *out_end = end;
-    return 1;
-}
-
 static size_t count_pointer_references(uintptr_t value,
                                        const Region *metadata_region) {
+    const uintptr_t start = metadata_scan_begin(metadata_region);
+    const uintptr_t end = metadata_scan_end(metadata_region);
     size_t count = 0;
-    for (size_t r = 0; r < region_count; r++) {
-        uintptr_t start = 0;
-        uintptr_t end = 0;
-        if (!reference_scan_bounds(&regions[r], metadata_region,
-                                   &start, &end)) {
-            continue;
-        }
-        for (uintptr_t p = start; p + 8 <= end; p += 8) {
-            if (*(const volatile uintptr_t *) p == value) {
-                count++;
-            }
+    for (uintptr_t p = start; p + 8 <= end; p += 8) {
+        if (*(const volatile uintptr_t *) p == value) {
+            count++;
         }
     }
     return count;
@@ -605,20 +568,14 @@ static size_t count_pointer_references(uintptr_t value,
 static size_t replace_pointer_references(uintptr_t old_value,
                                          uintptr_t new_value,
                                          const Region *metadata_region) {
+    const uintptr_t start = metadata_scan_begin(metadata_region);
+    const uintptr_t end = metadata_scan_end(metadata_region);
     size_t count = 0;
-    for (size_t r = 0; r < region_count; r++) {
-        uintptr_t start = 0;
-        uintptr_t end = 0;
-        if (!reference_scan_bounds(&regions[r], metadata_region,
-                                   &start, &end)) {
-            continue;
-        }
-        for (uintptr_t p = start; p + 8 <= end; p += 8) {
-            volatile uintptr_t *slot = (volatile uintptr_t *) p;
-            if (*slot == old_value) {
-                *slot = new_value;
-                count++;
-            }
+    for (uintptr_t p = start; p + 8 <= end; p += 8) {
+        volatile uintptr_t *slot = (volatile uintptr_t *) p;
+        if (*slot == old_value) {
+            *slot = new_value;
+            count++;
         }
     }
     return count;

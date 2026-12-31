@@ -329,7 +329,7 @@ if ($LASTEXITCODE -ne 0) {
 
 & (Join-Path $buildTools "d8.bat") `
     --release `
-    --min-api 31 `
+    --min-api 28 `
     --lib $androidJar `
     --classpath $xposedApiClasses `
     --output $dexDir `
