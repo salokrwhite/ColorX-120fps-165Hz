@@ -1,6 +1,6 @@
 # ColorX 60→120 + 165Hz
 
-An LSPosed module for OnePlus 15 / ColorOS 17 targeting `system_server` and `com.android.settings`. Package: `com.colorx.fix`; Xposed API 102.
+An LSPosed module for OnePlus 15 / ColorOS 17 targeting `system_server` and `com.android.settings`. Package: `com.colorx.fix`; Xposed API 102. It also exposes a native 120 FPS option for CN Genshin Impact while preserving the existing 24 / 30 / 45 / 60 FPS option.
 
 ## RootGuard Hooks (v1.0)
 
@@ -33,6 +33,7 @@ when OEM root detection is enabled. They do not patch Genshin, COSA, or Game Ass
 - **Android Build-Tools 35.0.x** (`aapt2.exe`, `d8.bat`, `zipalign.exe`, `apksigner.bat`): `ANDROID_HOME` / `ANDROID_SDK_ROOT` / `%LOCALAPPDATA%\Android\Sdk`, or `-BuildTools`.
 - **Android platform 35** (`android.jar`): same SDK roots, or `-AndroidJar`.
 - **libxposed API 102** (`libxposed-api-102.0.0-classes.jar`): `-XposedApiClasses` / `XPOSED_API_CLASSES`; otherwise downloads `api-102.0.0.aar` from Maven Central (`-NoDownload` disables).
+- **Zig 0.13+** (`zig.exe`): required for the bundled native library.
 
 Example using a normal Android SDK installation:
 
@@ -57,13 +58,13 @@ If PowerShell blocks execution policy:
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-Output: `dist\ColorX-120fps-165Hz-v<versionName>.apk`.
+Output: `dist\ColorX-120fps-165Hz-v<versionName>.apk` (current build: `ColorX-120fps-165Hz-v1.2.apk`).
 
 Signing: `signing\colorxfix.p12` (default password `android`, alias `colorxfix`; auto-generated if absent, overridable via `-Keystore` / `-KeystorePass` / `-KeyAlias` / `-KeyPass`). Reuse the same key to overwrite-install, or uninstall the old module first.
 
 ## Install
 
-1. Copy `dist\ColorX-120fps-165Hz-v1.1.apk` to the device and install it normally.
+1. Copy `dist\ColorX-120fps-165Hz-v1.2.apk` to the device and install it normally.
 2. Open LSPosed Manager.
 3. Enable `ColorX 60→120 + 165Hz` (old cached titles may remain until a reboot refreshes LSPosed Manager).
 4. Confirm scope includes `System Framework` (`system`) and `Settings` (`com.android.settings`).

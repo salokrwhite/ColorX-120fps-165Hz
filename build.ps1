@@ -5,6 +5,7 @@ param(
     [string]$BuildTools,
     [string]$AndroidJar,
     [string]$XposedApiClasses,
+    [string]$ZigExe,
     [string]$Keystore,
     [string]$KeystorePass,
     [string]$KeyAlias,
@@ -201,7 +202,36 @@ function Resolve-XposedApiClasses {
     return $cachedJar
 }
 
-function Merge-Apk([string]$BaseApk, [string]$DexFile, [string]$MetaDir, [string]$OutputApk) {
+function Resolve-ZigExe {
+    if ($ZigExe) {
+        if (-not (Test-Path -LiteralPath $ZigExe)) {
+            throw "ZigExe not found: $ZigExe"
+        }
+        return (Resolve-Path -LiteralPath $ZigExe).Path
+    }
+    $candidates = @()
+    if ($env:COLORX_ZIG_EXE) { $candidates += $env:COLORX_ZIG_EXE }
+    if ($toolchainRoot) {
+        $candidates += (Join-Path $toolchainRoot "zig\zig.exe")
+        $zigParent = Join-Path $toolchainRoot "zig"
+        if (Test-Path -LiteralPath $zigParent) {
+            $candidates += Get-ChildItem -LiteralPath $zigParent -Recurse -Filter "zig.exe" -File |
+                ForEach-Object { $_.FullName }
+        }
+    }
+    $candidates += "D:\QQDownload\Data\yuanshen\_analysis\zig\zig-windows-x86_64-0.13.0\zig.exe"
+    $zigCommand = Get-Command zig.exe -ErrorAction SilentlyContinue
+    if ($zigCommand) { $candidates += $zigCommand.Source }
+    foreach ($candidate in $candidates) {
+        if ($candidate -and (Test-Path -LiteralPath $candidate)) {
+            return (Resolve-Path -LiteralPath $candidate).Path
+        }
+    }
+    throw "Zig not found. Pass -ZigExe <path>, set COLORX_ZIG_EXE, or put zig.exe on PATH."
+}
+
+function Merge-Apk([string]$BaseApk, [string]$DexFile, [string]$MetaDir,
+                   [string]$NativeSo, [string]$OutputApk) {
     Copy-Item -LiteralPath $BaseApk -Destination $OutputApk -Force
     $zip = [System.IO.Compression.ZipFile]::Open($OutputApk, [System.IO.Compression.ZipArchiveMode]::Update)
     try {
@@ -211,6 +241,19 @@ function Merge-Apk([string]$BaseApk, [string]$DexFile, [string]$MetaDir, [string
             $outputStream = $dexEntry.Open()
             try { $inputStream.CopyTo($outputStream) } finally { $outputStream.Dispose() }
         } finally { $inputStream.Dispose() }
+        if ($NativeSo) {
+            if (-not (Test-Path -LiteralPath $NativeSo)) {
+                throw "Native library not found: $NativeSo"
+            }
+            $nativeEntry = $zip.CreateEntry(
+                "lib/arm64-v8a/libgpuopt.so",
+                [System.IO.Compression.CompressionLevel]::NoCompression)
+            $inputStream = [System.IO.File]::OpenRead($NativeSo)
+            try {
+                $outputStream = $nativeEntry.Open()
+                try { $inputStream.CopyTo($outputStream) } finally { $outputStream.Dispose() }
+            } finally { $inputStream.Dispose() }
+        }
         $resolvedMetaDir = (Resolve-Path -LiteralPath $MetaDir).Path.TrimEnd('\', '/')
         foreach ($file in Get-ChildItem -LiteralPath $resolvedMetaDir -Recurse -File | Sort-Object FullName) {
             $relativePath = $file.FullName.Substring($resolvedMetaDir.Length).TrimStart('\', '/').Replace('\', '/')
@@ -237,14 +280,16 @@ $env:Path = "$jdkBin;$env:Path"
 $buildDir = Join-Path $projectRoot "build"
 $classesDir = Join-Path $buildDir "classes"
 $dexDir = Join-Path $buildDir "dex"
+$nativeDir = Join-Path $buildDir "native"
 $distDir = Join-Path $projectRoot "dist"
 $signingDir = Join-Path $projectRoot "signing"
 
-foreach ($dir in @($buildDir, $classesDir, $dexDir, $distDir, $signingDir)) {
+foreach ($dir in @($buildDir, $classesDir, $dexDir, $nativeDir, $distDir, $signingDir)) {
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
 }
 
 $xposedApiClasses = Resolve-XposedApiClasses
+$zigExecutable = Resolve-ZigExe
 $manifestPath = Join-Path $projectRoot "AndroidManifest.xml"
 $manifestText = Get-Content -LiteralPath $manifestPath -Raw
 $versionMatch = [regex]::Match($manifestText, 'android:versionName\s*=\s*"([^"]+)"')
@@ -255,6 +300,7 @@ Write-Output "JDK: $jdkHome"
 Write-Output "Build tools: $buildTools"
 Write-Output "Android platform jar: $androidJar"
 Write-Output "libxposed API: $xposedApiClasses"
+Write-Output "Zig: $zigExecutable"
 Write-Output "Keystore: $(if ($Keystore) { $Keystore } elseif ($env:COLORX_KEYSTORE) { $env:COLORX_KEYSTORE } else { Join-Path $signingDir 'colorxfix.p12' })"
 
 Get-ChildItem -LiteralPath $classesDir -Recurse -File -ErrorAction SilentlyContinue |
@@ -292,6 +338,53 @@ if ($LASTEXITCODE -ne 0) {
     throw "d8 failed with exit code $LASTEXITCODE"
 }
 
+$nativeStubDir = Join-Path $nativeDir "stubs"
+New-Item -ItemType Directory -Force -Path $nativeStubDir | Out-Null
+$logStub = Join-Path $nativeStubDir "liblog.so"
+& $zigExecutable cc `
+    -target aarch64-linux-musl `
+    -shared `
+    -fPIC `
+    -O2 `
+    -s `
+    "-Wl,-soname,liblog.so" `
+    -o $logStub `
+    (Join-Path $projectRoot "src\main\cpp\log_stub.c")
+if ($LASTEXITCODE -ne 0) {
+    throw "native log stub build failed with exit code $LASTEXITCODE"
+}
+
+$dlStub = Join-Path $nativeStubDir "libdl.so"
+& $zigExecutable cc `
+    -target aarch64-linux-musl `
+    -shared `
+    -fPIC `
+    -O2 `
+    -s `
+    "-Wl,-soname,libdl.so" `
+    -o $dlStub `
+    (Join-Path $projectRoot "src\main\cpp\dl_stub.c")
+if ($LASTEXITCODE -ne 0) {
+    throw "native dl stub build failed with exit code $LASTEXITCODE"
+}
+
+$nativeSo = Join-Path $nativeDir "libgpuopt.so"
+& $zigExecutable cc `
+    -target aarch64-linux-musl `
+    -shared `
+    -fPIC `
+    -O2 `
+    "-Wl,-soname,libgpuopt.so" `
+    "-Wl,--no-as-needed" `
+    "-L$nativeStubDir" `
+    -llog `
+    $dlStub `
+    -o $nativeSo `
+    (Join-Path $projectRoot "src\main\cpp\gpuopt.c")
+if ($LASTEXITCODE -ne 0) {
+    throw "native gpuopt build failed with exit code $LASTEXITCODE"
+}
+
 $compiledRes = Join-Path $buildDir "compiled-res.zip"
 & (Join-Path $buildTools "aapt2.exe") compile `
     --dir (Join-Path $projectRoot "res") `
@@ -312,7 +405,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $mergedApk = Join-Path $buildDir "merged-unsigned.apk"
-Merge-Apk $baseApk (Join-Path $dexDir "classes.dex") (Join-Path $projectRoot "META-INF\xposed") $mergedApk
+Merge-Apk $baseApk (Join-Path $dexDir "classes.dex") (Join-Path $projectRoot "META-INF\xposed") $nativeSo $mergedApk
 
 $alignedApk = Join-Path $buildDir "aligned-unsigned.apk"
 & (Join-Path $buildTools "zipalign.exe") -f -p 4 $mergedApk $alignedApk

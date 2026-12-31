@@ -16,6 +16,7 @@ public final class ColorXRootGuardModule extends XposedModule {
     private static final int INFO = 4;
     private static final int WARN = 5;
     private static final String SETTINGS_PACKAGE = "com.android.settings";
+    private static final String GENSHIN_PACKAGE = "com.miHoYo.Yuanshen";
     private static volatile boolean sGlobal165;
     private static volatile boolean sGlobal165Initialized;
     private static volatile boolean sKeyguardOverrideLogged;
@@ -44,7 +45,13 @@ public final class ColorXRootGuardModule extends XposedModule {
 
     @Override
     public void onPackageReady(XposedModuleInterface.PackageReadyParam param) {
-        if (!SETTINGS_PACKAGE.equals(param.getPackageName())) {
+        String packageName = param.getPackageName();
+        if (GENSHIN_PACKAGE.equals(packageName)) {
+            log(INFO, TAG, "genshin package ready, enabling native 120 FPS");
+            Genshin120Hook.installIfMainProcess(this, param.getClassLoader());
+            return;
+        }
+        if (!SETTINGS_PACKAGE.equals(packageName)) {
             return;
         }
         log(INFO, TAG, "settings package ready, enabling 165Hz menu");
